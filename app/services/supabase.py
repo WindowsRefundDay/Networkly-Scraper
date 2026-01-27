@@ -64,3 +64,41 @@ class SupabaseService:
         except Exception as e:
             logger.error(f"Error deleting expired events: {e}")
             return 0
+
+    def search_extracurriculars(self, query_embedding: List[float], threshold: float = 0.78, limit: int = 10) -> List[Dict[str, Any]]:
+        """
+        Semantic search for extracurriculars.
+        """
+        try:
+            response = self.client.rpc(
+                "match_extracurriculars",
+                {
+                    "query_embedding": query_embedding,
+                    "match_threshold": threshold,
+                    "match_count": limit
+                }
+            ).execute()
+            
+            return response.data if response.data else []
+        except Exception as e:
+            logger.error(f"Error searching extracurriculars: {e}")
+            return []
+
+    def search_mentors(self, query_embedding: List[float], threshold: float = 0.78, limit: int = 10) -> List[Dict[str, Any]]:
+        """
+        Semantic search for mentors.
+        """
+        try:
+            response = self.client.rpc(
+                "match_mentors",
+                {
+                    "query_embedding": query_embedding,
+                    "match_threshold": threshold,
+                    "match_count": limit
+                }
+            ).execute()
+            
+            return response.data if response.data else []
+        except Exception as e:
+            logger.error(f"Error searching mentors: {e}")
+            return []
