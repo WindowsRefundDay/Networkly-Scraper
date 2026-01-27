@@ -19,6 +19,18 @@ class SupabaseService:
         
         self.client: Client = create_client(self.url, self.key)
 
+    def get_user_profile(self, user_id: str) -> Dict[str, Any]:
+        """Fetch user profile by ID."""
+        try:
+            response = self.client.table("profiles").select("*").eq("id", user_id).single().execute()
+            data = response.data
+            if data and isinstance(data, dict):
+                return data
+            return {}
+        except Exception as e:
+            logger.warning(f"Could not fetch profile for {user_id}: {e}")
+            return {}
+
     def _normalize_url(self, url: str) -> str:
         """Normalize URLs for deduplication."""
         try:

@@ -6,3 +6,11 @@ __pycache__/
 venv/
 .DS_Store
 .sisyphus/
+
+# Temporary build files
+Dockerfile.bak
+SearXNG.Dockerfile
+*.Dockerfile
+
+# Frontend should be in separate repo
+Networkly-Frontend/
