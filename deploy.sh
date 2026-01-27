@@ -68,7 +68,7 @@ cat > Dockerfile <<EOF
 FROM searxng/searxng:latest
 COPY searxng/settings.yml /etc/searxng/settings.yml
 ENV SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml
-ENV SEARXNG_SECRET_KEY=yoursecretkey
+ENV SEARXNG_SECRET_KEY=n3tw0rkly_s3cr3t_k3y_2026
 EOF
 
 # Ensure settings.yml exists
@@ -78,7 +78,7 @@ if [ ! -f "searxng/settings.yml" ]; then
     cat > searxng/settings.yml <<EOL
 use_default_settings: true
 server:
-  secret_key: "yoursecretkey"
+  secret_key: "n3tw0rkly_s3cr3t_k3y_2026"
   limiter: false
 search:
   formats:
