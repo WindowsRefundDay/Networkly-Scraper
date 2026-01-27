@@ -178,3 +178,9 @@ class ExtractionResponse(BaseModel):
     # Metadata
     confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="Extraction confidence score")
     recheck_days: int = Field(default=14, description="Days until recheck needed")
+
+class EvaluationResponse(BaseModel):
+    """Schema for AI evaluation of URL relevance."""
+    is_relevant: bool = Field(description="Whether the page contains a valid opportunity for high school students")
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0, description="Confidence score")
+    reason: str = Field(description="Reason for the decision")

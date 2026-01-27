@@ -6,6 +6,7 @@ from .opportunity import (
     OpportunityType,
     ContentType,
     LocationType,
+    EvaluationResponse,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "OpportunityType",
     "ContentType",
     "LocationType",
+    "EvaluationResponse",
 ]
