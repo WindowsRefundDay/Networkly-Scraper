@@ -1,0 +1,23 @@
+# SearXNG settings
+use_default_settings: true
+server:
+  secret_key: "ultrasecretkey" # Change this in production!
+  limiter: false # Disable rate limiter for internal use
+  image_proxy: true
+search:
+  formats:
+    - html
+    - json
+    - csv
+    - rss
+  safe_search: 0
+engines:
+  - name: google
+    engine: google
+    shortcut: g
+  - name: bing
+    engine: bing
+    shortcut: b
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: ddg
