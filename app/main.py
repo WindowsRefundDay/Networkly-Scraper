@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
     logger.info("Application shutdown", extra={"event": "shutdown"})
     # Future: Close DB connection
 
-from app.routers import search
+from app.routers import search, jobs
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -29,6 +29,7 @@ app = FastAPI(
 )
 
 app.include_router(search.router, prefix="/api/v1")
+app.include_router(jobs.router, prefix="/api/v1")
 
 @app.get("/health")
 async def health_check():
