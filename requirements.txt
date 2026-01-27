@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+pydantic-settings
+google-cloud-logging
+httpx
+pytest
+pytest-asyncio
+supabase
+google-cloud-aiplatform
+python-dateutil
+beautifulsoup4
+lxml
+redis
+fakeredis
