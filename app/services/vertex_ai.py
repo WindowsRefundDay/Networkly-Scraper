@@ -3,7 +3,7 @@ from vertexai.generative_models import GenerativeModel, GenerationConfig
 from app.config import settings
 import logging
 import asyncio
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import json
 
 logger = logging.getLogger(__name__)
@@ -110,3 +110,55 @@ class VertexAIService:
         except Exception as e:
             logger.error(f"Error extracting event details: {e}")
             return {}
+
+    async def generate_structured(
+        self, 
+        prompt: str, 
+        schema: Any, 
+        config: Optional[GenerationConfig] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate structured output using Gemini.
+        """
+        if not self._model:
+            self._init_vertex()
+            
+        # Convert Pydantic model to JSON schema if needed
+        response_schema = schema
+        if hasattr(schema, "model_json_schema"):
+            response_schema = schema.model_json_schema()
+        elif hasattr(schema, "schema"):
+            response_schema = schema.schema()
+            
+        # Merge config settings
+        # Default settings if no config provided
+        temperature = 0.1
+        max_output_tokens = 4096
+        
+        if config:
+            # Try to read attributes if they exist on the config object
+            if hasattr(config, 'temperature'):
+                temperature = config.temperature
+            if hasattr(config, 'max_output_tokens'):
+                max_output_tokens = config.max_output_tokens
+        
+        final_config = GenerationConfig(
+            response_mime_type="application/json",
+            response_schema=response_schema,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            candidate_count=1
+        )
+
+        try:
+            response = await asyncio.to_thread(
+                self._model.generate_content,
+                prompt,
+                generation_config=final_config
+            )
+            
+            return json.loads(response.text)
+            
+        except Exception as e:
+            logger.error(f"Error generating structured content: {e}")
+            raise

@@ -1,7 +1,7 @@
 import pytest
-from unittest.mock import MagicMock, patch, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from app.services.extractor import ContentExtractor
-from datetime import date
+from app.models.opportunity import OpportunityCard, ContentType
 
 @pytest.fixture
 def mock_vertex_ai():
@@ -9,51 +9,59 @@ def mock_vertex_ai():
         yield mock
 
 @pytest.mark.asyncio
-async def test_extract_text():
+async def test_is_likely_guide(mock_vertex_ai):
     extractor = ContentExtractor()
-    html = """
-    <html>
-        <head><style>body { color: red; }</style></head>
-        <body>
-            <script>console.log('hi')</script>
-            <h1>Title</h1>
-            <p>Content</p>
-        </body>
-    </html>
-    """
-    text = extractor.extract_text(html)
-    assert "Title Content" in text
-    assert "console.log" not in text
-    assert "color: red" not in text
+    
+    # Guide content
+    guide = "Ultimate Guide to Internships\n" + "\n- Tip 1" * 10
+    assert extractor._is_likely_guide(guide) == True
+    
+    # Opportunity content
+    opp = "Application for Summer Internship 2026. Apply by March 1st."
+    assert extractor._is_likely_guide(opp) == False
 
 @pytest.mark.asyncio
-async def test_extract_event(mock_vertex_ai):
-    # Setup mock
-    mock_service_instance = AsyncMock()
-    mock_service_instance.extract_event_details.return_value = {
-        "title": "Test Event",
-        "start_date": "2026-03-15",
-        "end_date": "2026-03-16"
-    }
-    mock_vertex_ai.return_value = mock_service_instance
-    
+async def test_truncate_content(mock_vertex_ai):
     extractor = ContentExtractor()
-    # Ensure extractor uses the mock instance (init already called)
-    extractor.vertex_ai = mock_service_instance
+    content = "Start\n" + "Filler\n" * 1000 + "Deadline: March 1st\n" + "Filler\n" * 1000 + "End"
     
-    event = await extractor.extract_event("<html>...</html>", "http://example.com")
-    
-    assert event["title"] == "Test Event"
-    assert event["url"] == "http://example.com"
-    assert event["start_date"] == date(2026, 3, 15)
-    assert event["end_date"] == date(2026, 3, 16)
+    truncated = extractor._truncate_content(content, max_length=500)
+    # Length check is loose because we append highlights and tail
+    assert "Start" in truncated
+    assert "End" in truncated
+    assert "Deadline" in truncated
 
-def test_parse_dates():
+@pytest.mark.asyncio
+async def test_extract_success(mock_vertex_ai):
     extractor = ContentExtractor()
-    start, end = extractor.parse_dates("March 15, 2026", "2026-03-16")
-    assert start == date(2026, 3, 15)
-    assert end == date(2026, 3, 16)
     
-    start, end = extractor.parse_dates(None, "invalid")
-    assert start is None
-    assert end is None
+    mock_response = {
+        "valid": True,
+        "title": "Test Opp",
+        "content_type": "opportunity",
+        "deadline": "2026-03-01",
+        "confidence": 0.9
+    }
+    # Mock the instance created inside __init__
+    extractor.vertex_ai.generate_structured = AsyncMock(return_value=mock_response)
+    
+    card = await extractor.extract("content " * 20, "http://test.com")
+    
+    assert card is not None
+    assert card.title == "Test Opp"
+    assert card.content_type == ContentType.OPPORTUNITY
+    assert card.deadline is not None
+    assert card.deadline.year == 2026
+
+@pytest.mark.asyncio
+async def test_extract_invalid(mock_vertex_ai):
+    extractor = ContentExtractor()
+    
+    mock_response = {
+        "valid": False,
+        "reason": "Not an opportunity"
+    }
+    extractor.vertex_ai.generate_structured = AsyncMock(return_value=mock_response)
+    
+    card = await extractor.extract("content " * 20, "http://test.com")
+    assert card is None
