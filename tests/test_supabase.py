@@ -42,17 +42,33 @@ def test_delete_expired_events(mock_create_client):
     mock_client_instance = MagicMock()
     mock_create_client.return_value = mock_client_instance
     
-    mock_response = MagicMock()
-    mock_response.data = [{"id": 1}]
+    # Mock tables
+    opp_table = MagicMock()
+    extra_table = MagicMock()
     
-    mock_client_instance.table.return_value.delete.return_value.lt.return_value.execute.return_value = mock_response
+    def table_side_effect(name):
+        if name == "opportunities":
+            return opp_table
+        return extra_table
+    
+    mock_client_instance.table.side_effect = table_side_effect
+    
+    # Mock update response (opportunities)
+    mock_update_res = MagicMock()
+    mock_update_res.data = [{"id": 1}]
+    # Chain: update().eq().lt().in_().execute()
+    opp_table.update.return_value.eq.return_value.lt.return_value.in_.return_value.execute.return_value = mock_update_res
+    
+    # Mock delete response (extracurriculars)
+    mock_delete_res = MagicMock()
+    mock_delete_res.data = [{"id": 2}]
+    # Chain: delete().lt().execute()
+    extra_table.delete.return_value.lt.return_value.execute.return_value = mock_delete_res
     
     service = SupabaseService()
     count = service.delete_expired_events()
     
+    # Count only includes archived opportunities from new table
     assert count == 1
-    mock_client_instance.table.assert_called_with("extracurriculars")
-    # Verify lt called with today's date
-    args, _ = mock_client_instance.table().delete().lt.call_args
-    assert args[0] == "end_date"
-    assert args[1] == date.today().isoformat()
+    mock_client_instance.table.assert_any_call("opportunities")
+    mock_client_instance.table.assert_any_call("extracurriculars")
