@@ -7,12 +7,12 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "Networkly"
     
     # Supabase
-    SUPABASE_URL: str
+    SUPABASE_URL: Optional[str] = None
     # Support both old and new naming
-    SUPABASE_KEY: str = Field(validation_alias=AliasChoices('SUPABASE_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEY'))
+    SUPABASE_KEY: Optional[str] = Field(default=None, validation_alias=AliasChoices('SUPABASE_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEY'))
     
     # Google Cloud
-    GCP_PROJECT: str = Field(validation_alias=AliasChoices('GCP_PROJECT', 'GCP_PROJECT_ID', 'VERTEX_PROJECT_ID'))
+    GCP_PROJECT: Optional[str] = Field(default=None, validation_alias=AliasChoices('GCP_PROJECT', 'GCP_PROJECT_ID', 'VERTEX_PROJECT_ID'))
     GCP_LOCATION: str = Field(default="us-central1", validation_alias=AliasChoices('GCP_LOCATION', 'VERTEX_LOCATION'))
     
     # Models

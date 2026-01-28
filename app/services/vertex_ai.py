@@ -18,8 +18,11 @@ class VertexAIService:
     def _init_vertex(self):
         """Initialize Vertex AI SDK."""
         # This is safe to call multiple times
-        vertexai.init(project=self.project, location=self.location)
-        self._model = GenerativeModel(self.model_name)
+        if self.project and self.location:
+            vertexai.init(project=self.project, location=self.location)
+            self._model = GenerativeModel(self.model_name)
+        else:
+            logger.warning("GCP Project or Location missing. Vertex AI will not work.")
 
     async def generate_search_queries(self, profile: Dict[str, Any]) -> List[str]:
         """
@@ -28,6 +31,9 @@ class VertexAIService:
         if not self._model:
             self._init_vertex()
             
+        if not self._model:
+             return []
+
         prompt = f"""
         Given the following high school student profile, generate 3-5 specific web search queries 
         to find relevant extracurricular opportunities (competitions, internships, research, seminars).
@@ -66,6 +72,9 @@ class VertexAIService:
         """
         if not self._model:
             self._init_vertex()
+            
+        if not self._model:
+            return {}
 
         # Schema for structured output
         extraction_schema = {
@@ -123,6 +132,9 @@ class VertexAIService:
         if not self._model:
             self._init_vertex()
             
+        if not self._model:
+            raise RuntimeError("Vertex AI model not initialized")
+            
         # Convert Pydantic model to JSON schema if needed
         response_schema = schema
         if hasattr(schema, "model_json_schema"):
@@ -137,10 +149,11 @@ class VertexAIService:
         
         if config:
             # Try to read attributes if they exist on the config object
+            # GenerationConfig is a Pydantic model in recent versions or a specialized object
             if hasattr(config, 'temperature'):
-                temperature = config.temperature
+                temperature = getattr(config, 'temperature', 0.1)
             if hasattr(config, 'max_output_tokens'):
-                max_output_tokens = config.max_output_tokens
+                max_output_tokens = getattr(config, 'max_output_tokens', 4096)
         
         final_config = GenerationConfig(
             response_mime_type="application/json",

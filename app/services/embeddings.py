@@ -2,7 +2,7 @@ from vertexai.language_models import TextEmbeddingModel, TextEmbeddingInput
 from app.config import settings
 import logging
 import asyncio
-from typing import List
+from typing import List, Union
 import numpy as np
 
 logger = logging.getLogger(__name__)

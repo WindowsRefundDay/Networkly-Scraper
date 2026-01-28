@@ -17,10 +17,15 @@ class SupabaseService:
         # Access key safely, might be SUPABASE_KEY or SUPABASE_SERVICE_ROLE_KEY in future config
         self.key = getattr(settings, 'SUPABASE_SERVICE_ROLE_KEY', None) or settings.SUPABASE_KEY
         
-        self.client: Client = create_client(self.url, self.key)
+        if self.url and self.key:
+            self.client: Client = create_client(self.url, self.key)
+        else:
+            logger.warning("Supabase credentials missing. SupabaseService will fail.")
+            self.client = None
 
     def get_user_profile(self, user_id: str) -> Dict[str, Any]:
         """Fetch user profile by ID."""
+        if not self.client: return {}
         try:
             response = self.client.table("profiles").select("*").eq("id", user_id).single().execute()
             data = response.data
@@ -54,10 +59,11 @@ class SupabaseService:
         except Exception:
             return url
 
-    def upsert_opportunity(self, card: OpportunityCard) -> str:
+    def upsert_opportunity(self, card: OpportunityCard, embedding: Optional[List[float]] = None) -> str:
         """
         Insert or update an opportunity from an OpportunityCard.
         """
+        if not self.client: return ""
         try:
             now = datetime.utcnow()
             recheck_at = now + timedelta(days=card.recheck_days)
@@ -99,17 +105,17 @@ class SupabaseService:
                 "cost": card.cost,
                 "time_commitment": card.time_commitment,
                 "prizes": card.prizes,
-                # Note: embedding is not in OpportunityCard but computed separately?
-                # If we have embedding in card (not yet), we should add it.
-                # For now, embedding is separate or needs to be passed.
             }
+            
+            if embedding is not None:
+                opportunity_data["embedding"] = embedding
 
             # Check if URL already exists
             existing = self.client.table("opportunities").select("id").eq("url", canonical_url).limit(1).execute()
             
             existing_data = existing.data if existing.data else []
             
-            if len(existing_data) > 0:
+            if isinstance(existing_data, list) and len(existing_data) > 0:
                 opp_id = existing_data[0]["id"]
                 update_data = {**opportunity_data, "updated_at": now.isoformat()}
                 self.client.table("opportunities").update(update_data).eq("id", opp_id).execute()
@@ -127,7 +133,7 @@ class SupabaseService:
                     )
                     alt_data = alt_existing.data if alt_existing.data else []
                     
-                    if len(alt_data) > 0:
+                    if isinstance(alt_data, list) and len(alt_data) > 0:
                         opp_id = alt_data[0]["id"]
                         update_data = {**opportunity_data, "updated_at": now.isoformat()}
                         self.client.table("opportunities").update(update_data).eq("id", opp_id).execute()
@@ -136,7 +142,7 @@ class SupabaseService:
                 insert_data = {**opportunity_data, "created_at": now.isoformat(), "updated_at": now.isoformat()}
                 res = self.client.table("opportunities").insert(insert_data).execute()
                 res_data = res.data if res.data else []
-                if len(res_data) > 0:
+                if isinstance(res_data, list) and len(res_data) > 0:
                     return res_data[0]["id"]
                 return ""
 
@@ -149,12 +155,13 @@ class SupabaseService:
         Legacy upsert for extracurriculars table.
         Kept for backward compatibility.
         """
+        if not self.client: return {}
         try:
             response = self.client.table("extracurriculars").upsert(
                 data, on_conflict="url"
             ).execute()
             
-            if response.data:
+            if response.data and isinstance(response.data, list):
                 return response.data[0]
             return {}
         except Exception as e:
@@ -165,7 +172,7 @@ class SupabaseService:
         """
         Batch upsert items.
         """
-        if not items:
+        if not items or not self.client:
             return []
             
         results = []
@@ -178,7 +185,7 @@ class SupabaseService:
                     batch, on_conflict="url" if table in ["extracurriculars", "opportunities"] else "id"
                 ).execute()
                 
-                if response.data:
+                if response.data and isinstance(response.data, list):
                     results.extend(response.data)
             except Exception as e:
                 logger.error(f"Error batch upserting to {table}: {e}")
@@ -191,6 +198,7 @@ class SupabaseService:
         Archive opportunities past their deadline.
         This updates 'opportunities' table (new logic) AND 'extracurriculars' (old logic).
         """
+        if not self.client: return 0
         now = datetime.utcnow().isoformat()
         count = 0
         try:
@@ -199,7 +207,7 @@ class SupabaseService:
                 "is_active": False,
                 "updated_at": now
             }).eq("is_active", True).lt("deadline", now).in_("timing_type", ["one-time", None]).execute()
-            count += len(res.data) if res.data else 0
+            count += len(res.data) if res.data and isinstance(res.data, list) else 0
             
             # Old logic
             self.client.table("extracurriculars").delete().lt("end_date", now).execute()
@@ -213,6 +221,7 @@ class SupabaseService:
         """
         Semantic search for extracurriculars (Legacy).
         """
+        if not self.client: return []
         try:
             response = self.client.rpc(
                 "match_extracurriculars",
@@ -232,6 +241,7 @@ class SupabaseService:
         """
         Semantic search for opportunities (New).
         """
+        if not self.client: return []
         try:
             response = self.client.rpc(
                 "match_opportunities",
@@ -251,6 +261,7 @@ class SupabaseService:
         """
         Semantic search for mentors.
         """
+        if not self.client: return []
         try:
             response = self.client.rpc(
                 "match_mentors",
@@ -264,4 +275,29 @@ class SupabaseService:
             return response.data if response.data else []
         except Exception as e:
             logger.error(f"Error searching mentors: {e}")
+            return []
+
+    def get_opportunity_by_id(self, opportunity_id: str) -> Optional[Dict[str, Any]]:
+        if not self.client: return None
+        try:
+            response = self.client.table("opportunities").select("*").eq("id", opportunity_id).single().execute()
+            return response.data if response.data else None
+        except Exception as e:
+            logger.error(f"Error fetching opportunity {opportunity_id}: {e}")
+            return None
+
+    def get_similar_opportunities(self, opportunity_id: str, limit: int = 5) -> List[Dict[str, Any]]:
+        if not self.client: return []
+        try:
+            response = self.client.rpc(
+                "get_similar_opportunities",
+                {
+                    "opportunity_id": opportunity_id,
+                    "match_count": limit
+                }
+            ).execute()
+            
+            return response.data if response.data else []
+        except Exception as e:
+            logger.error(f"Error finding similar opportunities: {e}")
             return []
