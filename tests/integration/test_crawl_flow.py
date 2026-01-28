@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, patch, MagicMock
 from app.routers.jobs import run_daily_crawl
 
 def test_trigger_daily_crawl_endpoint(client, mock_external_services):
@@ -25,14 +25,14 @@ async def test_run_daily_crawl_integration(mock_external_services):
         {"url": "http://example.com/2", "html": "<html>2</html>"}
     ])
     
-    mocks["extractor"].return_value.extract_event = AsyncMock(side_effect=[
-        {"title": "Event 1"},
-        {"title": "Event 2"}
-    ])
+    mock_card = MagicMock()
+    mock_card.to_embedding_text.return_value = "Test Event"
+    mocks["extractor"].return_value.extract = AsyncMock(return_value=mock_card)
     
-    mocks["embedding"].return_value.embed_text = AsyncMock(return_value=[0.1])
+    mocks["embedding"].return_value.embed_text = AsyncMock(return_value=[0.1] * 768)
+    mocks["supabase"].return_value.upsert_opportunity.return_value = "opp-id-1"
     
     await run_daily_crawl()
     
-    mocks["supabase"].return_value.upsert_extracurricular.assert_called()
-    assert mocks["supabase"].return_value.upsert_extracurricular.call_count >= 2
+    mocks["supabase"].return_value.upsert_opportunity.assert_called()
+    assert mocks["supabase"].return_value.upsert_opportunity.call_count >= 2

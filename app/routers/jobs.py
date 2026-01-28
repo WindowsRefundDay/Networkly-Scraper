@@ -83,21 +83,19 @@ async def run_daily_crawl():
             
             for page in scraped_pages:
                 try:
-                    html = page.get("html")
                     url = page.get("url")
-                    if not html:
+                    html = page.get("html")
+                    if not html or not url:
                         continue
                         
-                    event_data = await extractor.extract_event(html, url)
-                    if not event_data or not event_data.get("title"):
+                    card = await extractor.extract(html, url)
+                    if not card:
                         continue
                         
-                    text_to_embed = f"{event_data.get('title')} {event_data.get('description', '')}"
-                    embedding = await embeddings_service.embed_text(text_to_embed)
-                    event_data["embedding"] = embedding
-                    event_data["category"] = category_query
+                    embedding_text = card.to_embedding_text()
+                    embedding = await embeddings_service.embed_text(embedding_text)
                     
-                    result = supabase_service.upsert_extracurricular(event_data)
+                    result = supabase_service.upsert_opportunity(card, embedding=embedding)
                     if result:
                         stats["inserted"] += 1 
                         

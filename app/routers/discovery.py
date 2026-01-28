@@ -12,6 +12,7 @@ from app.services.scraper import WebScraper
 from app.services.extractor import ContentExtractor
 from app.services.evaluator import UrlEvaluator
 from app.services.supabase import SupabaseService
+from app.services.embeddings import EmbeddingService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -37,6 +38,9 @@ async def discovery_generator(query: str, user_profile_id: Optional[str] = None)
     extractor = ContentExtractor()
     evaluator = UrlEvaluator()
     supabase = SupabaseService()
+    embedding_service = EmbeddingService()
+    
+    found_urls: set[str] = set()
     
     # LAYER 1: Query Generation
     yield f"event: layer_start\ndata: {json.dumps({'layer': 'query_generation', 'message': 'Analyzing request...'})}\n\n"
@@ -63,6 +67,30 @@ async def discovery_generator(query: str, user_profile_id: Optional[str] = None)
         yield f"event: plan\ndata: {json.dumps({'queries': queries})}\n\n"
         yield f"event: layer_complete\ndata: {json.dumps({'layer': 'query_generation', 'items': queries})}\n\n"
         
+        # LAYER 1.5: Database Search (DB-first)
+        yield f"event: layer_start\ndata: {json.dumps({'layer': 'database_search', 'message': 'Searching local database...'})}\n\n"
+        
+        query_embedding = await embedding_service.embed_text(query)
+        db_results = []
+        high_quality_count = 0
+        
+        if query_embedding:
+            db_results = supabase.search_opportunities(query_embedding, threshold=0.80, limit=10)
+            
+            for result in db_results:
+                if result.get("url"):
+                    found_urls.add(result["url"])
+                similarity = result.get("similarity", 0)
+                if similarity > 0.85:
+                    high_quality_count += 1
+                yield f"event: opportunity_found\ndata: {json.dumps(result)}\n\n"
+        
+        yield f"event: layer_complete\ndata: {json.dumps({'layer': 'database_search', 'items': [r.get('id') for r in db_results]})}\n\n"
+        
+        if high_quality_count >= 5:
+            yield f"event: complete\ndata: {json.dumps({'message': 'Found sufficient results in database', 'count': len(db_results), 'source': 'database'})}\n\n"
+            return
+        
         # LAYER 2: Web Search
         yield f"event: layer_start\ndata: {json.dumps({'layer': 'web_search', 'message': 'Searching web...'})}\n\n"
         yield f"event: search\ndata: {json.dumps({'message': f'Searching for: {query}'})}\n\n"
@@ -76,11 +104,11 @@ async def discovery_generator(query: str, user_profile_id: Optional[str] = None)
         
         urls = set()
         for i, results in enumerate(results_lists):
-            # Mark query as complete
             yield f"event: layer_progress\ndata: {json.dumps({'layer': 'web_search', 'item': queries[i], 'status': 'complete'})}\n\n"
             for res in results:
-                if res.get("url"):
-                    urls.add(res["url"])
+                url = res.get("url")
+                if url and url not in found_urls:
+                    urls.add(url)
                     
         # LAYER 3: Semantic Filter (Evaluation)
         yield f"event: layer_complete\ndata: {json.dumps({'layer': 'web_search', 'items': [str(u) for u in urls]})}\n\n"
@@ -131,8 +159,8 @@ async def discovery_generator(query: str, user_profile_id: Optional[str] = None)
                 if not card:
                     continue
                 
-                # Upsert
-                opp_id = supabase.upsert_opportunity(card)
+                embedding = await embedding_service.embed_text(card.to_embedding_text())
+                opp_id = supabase.upsert_opportunity(card, embedding=embedding)
                 
                 # Emit Found (Structured + Legacy)
                 card_dict = card.model_dump(mode='json')

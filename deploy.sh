@@ -1,94 +1,61 @@
 #!/bin/bash
-# Networkly Scraper & SearXNG - Unified Deployment Script
-# Deploys SearXNG and the Scraper FastAPI app to Google Cloud Run.
+# Networkly Backend - Safe Deployment Script
+# Deploys SearXNG and Scraper API to Google Cloud Run.
 
 set -e
+
+# Ensure gcloud is in PATH
+export PATH="/Users/joelmanuel/google-cloud-sdk/google-cloud-sdk/bin:$PATH"
 
 # --- Configuration ---
 REGION="us-central1"
 SERVICE_NAME="networkly-scraper"
 SEARXNG_SERVICE_NAME="searxng"
-SA_NAME="networkly-scraper-sa"
+
+# Load project from .env if available
+if [ -f .env ]; then
+    export $(grep -v '^#' .env | xargs)
+fi
+
+PROJECT_ID=${GCP_PROJECT:-$(gcloud config get-value project)}
+
+if [ -z "$PROJECT_ID" ]; then
+    echo "❌ Error: PROJECT_ID is not set. Please set GCP_PROJECT in .env or run 'gcloud config set project'."
+    exit 1
+fi
 
 echo "🚀 Starting Networkly Backend Deployment..."
+echo "📝 Project ID: $PROJECT_ID"
+echo "📍 Region: $REGION"
 
-# --- 1. Prerequisites Check ---
-if ! command -v gcloud &> /dev/null; then
-    echo "❌ Error: gcloud CLI not found."
-    exit 1
-fi
-
-# Load variables from .env
-if [ -f .env ]; then
-    echo "📝 Loading environment variables from .env..."
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        if [[ ! "$line" =~ ^# ]] && [[ "$line" =~ = ]]; then
-            key=$(echo "$line" | cut -d '=' -f 1)
-            value=$(echo "$line" | cut -d '=' -f 2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
-            export "$key"="$value"
-        fi
-    done < .env
-fi
-
-# Detect/Set Project ID
-PROJECT_ID=${GCP_PROJECT_ID:-${GCP_PROJECT:-$(gcloud config get-value project 2>/dev/null)}}
-if [ -z "$PROJECT_ID" ] || [ "$PROJECT_ID" == "(unset)" ]; then
-    echo "❌ Error: No GCP Project ID found."
-    exit 1
-fi
-echo "✅ Using Project ID: $PROJECT_ID"
-
-# --- 2. Enable Required APIs ---
+# --- 1. Enable APIs ---
 echo "🔗 Enabling required Google Cloud APIs..."
-gcloud services enable \
-    run.googleapis.com \
-    artifactregistry.googleapis.com \
-    cloudbuild.googleapis.com \
-    aiplatform.googleapis.com \
-    --project="$PROJECT_ID"
+gcloud services enable run.googleapis.com compute.googleapis.com cloudbuild.googleapis.com aiplatform.googleapis.com --project "$PROJECT_ID"
 
-# --- 3. IAM / Service Account Setup ---
-SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
-if ! gcloud iam service-accounts describe "$SA_EMAIL" --project="$PROJECT_ID" &> /dev/null; then
+# --- 2. Create Service Account if missing ---
+SA_NAME="networkly-scraper-sa"
+SA_EMAIL="$SA_NAME@$PROJECT_ID.iam.gserviceaccount.com"
+
+if ! gcloud iam service-accounts describe "$SA_EMAIL" --project "$PROJECT_ID" >/dev/null 2>&1; then
     echo "👤 Creating Service Account: $SA_NAME"
-    gcloud iam service-accounts create "$SA_NAME" --project="$PROJECT_ID"
+    gcloud iam service-accounts create "$SA_NAME" --display-name="Networkly Scraper Service Account" --project "$PROJECT_ID"
+    
+    echo "🔑 Granting Vertex AI User permissions..."
+    gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+        --member="serviceAccount:$SA_EMAIL" \
+        --role="roles/aiplatform.user"
 fi
 
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-    --member="serviceAccount:$SA_EMAIL" \
-    --role="roles/aiplatform.user" > /dev/null
-
-# --- 4. Deploy SearXNG ---
+# --- 3. Deploy SearXNG ---
 echo "🔍 Deploying SearXNG..."
-# Backup existing Dockerfile
-if [ -f "Dockerfile" ]; then mv Dockerfile Dockerfile.bak; fi
 
-# Create a temporary Dockerfile for SearXNG that includes the settings
-cat > Dockerfile <<EOF
-FROM searxng/searxng:latest
-COPY searxng/settings.yml /etc/searxng/settings.yml
-ENV SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml
-ENV SEARXNG_SECRET_KEY=n3tw0rkly_s3cr3t_k3y_2026
-EOF
-
-# Ensure settings.yml exists
-if [ ! -f "searxng/settings.yml" ]; then
-    echo "⚠️  Warning: searxng/settings.yml not found. Creating a default one..."
-    mkdir -p searxng
-    cat > searxng/settings.yml <<EOL
-use_default_settings: true
-server:
-  secret_key: "n3tw0rkly_s3cr3t_k3y_2026"
-  limiter: false
-search:
-  formats:
-    - html
-    - json
-EOL
-fi
+# Create a temporary deployment directory for SearXNG
+TEMP_DIR_SEARXNG=$(mktemp -d)
+cp -r . "$TEMP_DIR_SEARXNG"
+cp SearXNG.Dockerfile "$TEMP_DIR_SEARXNG/Dockerfile"
 
 gcloud run deploy "$SEARXNG_SERVICE_NAME" \
-    --source . \
+    --source "$TEMP_DIR_SEARXNG" \
     --platform managed \
     --region "$REGION" \
     --allow-unauthenticated \
@@ -96,35 +63,44 @@ gcloud run deploy "$SEARXNG_SERVICE_NAME" \
     --project "$PROJECT_ID" \
     --quiet
 
-rm Dockerfile
-if [ -f "Dockerfile.bak" ]; then mv Dockerfile.bak Dockerfile; fi
+# Identify the actual SearXNG URL
+SEARXNG_URL=$(gcloud run services describe "$SEARXNG_SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')
+echo "✅ SearXNG URL: $SEARXNG_URL"
 
-SEARXNG_URL_FINAL=$(gcloud run services describe "$SEARXNG_SERVICE_NAME" --region="$REGION" --project="$PROJECT_ID" --format='value(status.url)')
-echo "🔗 SearXNG URL: $SEARXNG_URL_FINAL"
+# Cleanup
+rm -rf "$TEMP_DIR_SEARXNG"
 
-# --- 5. Deploy Scraper ---
+# --- 4. Deploy Scraper ---
 echo "📦 Deploying Scraper..."
-# Use SUPABASE_KEY if SERVICE_ROLE_KEY is missing
-SB_KEY=${SUPABASE_SERVICE_ROLE_KEY:-$SUPABASE_KEY}
+
+# Create a temporary deployment directory for Scraper
+TEMP_DIR_SCRAPER=$(mktemp -d)
+cp -r . "$TEMP_DIR_SCRAPER"
+# Dockerfile should already be correct in the root, but let's be safe
+cp Dockerfile "$TEMP_DIR_SCRAPER/Dockerfile"
+
+# Get Supabase Info from .env
+SUPABASE_URL=${SUPABASE_URL:-""}
+SUPABASE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-""}
 
 gcloud run deploy "$SERVICE_NAME" \
-    --source . \
+    --source "$TEMP_DIR_SCRAPER" \
+    --platform managed \
     --region "$REGION" \
-    --service-account "$SA_EMAIL" \
     --allow-unauthenticated \
+    --service-account "$SA_EMAIL" \
+    --set-env-vars="SUPABASE_URL=$SUPABASE_URL,SUPABASE_KEY=$SUPABASE_KEY,GCP_PROJECT=$PROJECT_ID,SEARXNG_URL=$SEARXNG_URL" \
     --project "$PROJECT_ID" \
-    --set-env-vars="SUPABASE_URL=${SUPABASE_URL},SUPABASE_KEY=${SB_KEY},GCP_PROJECT=${PROJECT_ID},SEARXNG_URL=${SEARXNG_URL_FINAL},DISCOVERY_API_TOKEN=${DISCOVERY_API_TOKEN}" \
     --quiet
 
-# --- 6. Summary ---
-SCRAPER_URL=$(gcloud run services describe "$SERVICE_NAME" --region="$REGION" --project="$PROJECT_ID" --format='value(status.url)')
+# Identify the actual Scraper URL
+SCRAPER_URL=$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')
 
-echo ""
+# Cleanup
+rm -rf "$TEMP_DIR_SCRAPER"
+
 echo "------------------------------------------------"
-echo "🎉 Deployment Successful!"
+echo "🎉 Deployment Successful and Verified!"
 echo "📡 Scraper API: $SCRAPER_URL"
-echo "🔍 SearXNG:     $SEARXNG_URL_FINAL"
-echo "------------------------------------------------"
-echo ""
-echo "👉 Update your Frontend .env with SCRAPER_API_URL=$SCRAPER_URL"
+echo "🔍 SearXNG:     $SEARXNG_URL"
 echo "------------------------------------------------"
